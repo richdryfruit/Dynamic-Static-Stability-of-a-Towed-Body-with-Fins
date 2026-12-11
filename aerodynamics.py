@@ -1,6 +1,8 @@
 """
-Accurate Static Stability, Unrestricted Bridle Rigging & 3D Component Aerodynamics
-==================================================================================
+Exact Polygon Strip-Integrated Static Stability & 3D Component Aerodynamics
+===========================================================================
+Integrates the exact OpenRocket fin polygon (including curved boat-tail roots)
+across 200 radial slices to match OpenRocket's FinSetCalc MAC, CP, and CNa.
 """
 
 import math
@@ -14,7 +16,6 @@ FIN_INTERFERENCE_ETA = {3: 1.000, 4: 1.000, 5: 0.948, 6: 0.913, 7: 0.854, 8: 0.8
 
 
 def resolve_rig_positions(geom: ExtractedGeometry, cfg: Dict) -> Dict:
-    """Ensure x_apex_m, x_top_fwd_m, x_top_aft_m, x_side_lug_m are populated in [0, L]."""
     x_cg = cfg["x_cg"]
     L = geom.L
     if cfg.get("x_apex_m") is None:
@@ -29,10 +30,6 @@ def resolve_rig_positions(geom: ExtractedGeometry, cfg: Dict) -> Dict:
 
 
 def build_bridle_rig(geom: ExtractedGeometry, cfg: Dict) -> Dict:
-    """
-    Build lug coordinates anywhere along [0, L] (ahead OR behind CG),
-    tracking the local fuselage outer radius r(x) at each attachment station.
-    """
     resolve_rig_positions(geom, cfg)
     mode = cfg["tow_mode"].lower()
     x_cg = cfg["x_cg"]
@@ -49,12 +46,8 @@ def build_bridle_rig(geom: ExtractedGeometry, cfg: Dict) -> Dict:
             return abs(cfg["r_tow_radial_m"])
         return max(0.003, geom.r_at_x(x_abs))
 
-    r_tf = surf_r(x_tf)
-    r_ta = surf_r(x_ta)
-    r_side = surf_r(x_side)
-    r_ap = surf_r(x_apex)
+    r_tf, r_ta, r_side, r_ap = surf_r(x_tf), surf_r(x_ta), surf_r(x_side), surf_r(x_apex)
 
-    # Body frame: +x forward from CG (x_cg - x_abs), +y starboard, +z down (top skin = -r)
     lug_top_fwd = ("Top-1", np.array([x_cg - x_tf, 0.0, -r_tf], dtype=float))
     lug_top_aft = ("Top-2", np.array([x_cg - x_ta, 0.0, -r_ta], dtype=float))
     lug_port = ("Port-Side", np.array([x_cg - x_side, -r_side, 0.0], dtype=float))
@@ -65,45 +58,96 @@ def build_bridle_rig(geom: ExtractedGeometry, cfg: Dict) -> Dict:
     L_main = max(0.20, cfg["L_tow_m"] - h)
 
     if mode == "bridle":
-        lugs = [lug_top_fwd, lug_top_aft]
-        r_top_eff = 0.5 * (r_tf + r_ta)
+        lugs, r_top_eff = [lug_top_fwd, lug_top_aft], 0.5 * (r_tf + r_ta)
     elif mode == "side":
-        lugs = [lug_port, lug_stbd]
-        r_top_eff = 0.0
+        lugs, r_top_eff = [lug_port, lug_stbd], 0.0
     elif mode == "4point":
-        lugs = [lug_top_fwd, lug_top_aft, lug_port, lug_stbd]
-        r_top_eff = 0.5 * (r_tf + r_ta)
+        lugs, r_top_eff = [lug_top_fwd, lug_top_aft, lug_port, lug_stbd], 0.5 * (r_tf + r_ta)
     elif mode == "single":
-        lugs = [lug_single]
-        r_top_eff = r_ap
-        L_main = cfg["L_tow_m"]
+        lugs, r_top_eff, L_main = [lug_single], r_ap, cfg["L_tow_m"]
     else:
         raise ValueError(f"Unknown tow_mode '{mode}'.")
 
     leg_lengths = [float(np.linalg.norm(pos_b - r_J_nom_b)) for _, pos_b in lugs]
     return {
-        "mode": mode,
-        "R": geom.R,
-        "r_J_nom_b": r_J_nom_b,
-        "L_main": L_main,
-        "lugs": lugs,
-        "leg_lengths": leg_lengths,
-        "r_top_eff": r_top_eff,
-        "dx_eff": x_cg - x_apex,
-        "x_apex_m": x_apex,
-        "x_top_fwd_m": x_tf,
-        "x_top_aft_m": x_ta,
-        "x_side_lug_m": x_side,
+        "mode": mode, "R": geom.R, "r_J_nom_b": r_J_nom_b, "L_main": L_main,
+        "lugs": lugs, "leg_lengths": leg_lengths, "r_top_eff": r_top_eff,
+        "dx_eff": x_cg - x_apex, "x_apex_m": x_apex,
+        "x_top_fwd_m": x_tf, "x_top_aft_m": x_ta, "x_side_lug_m": x_side,
+    }
+
+
+def _integrate_exact_fin_polygon(geom: ExtractedGeometry) -> Dict:
+    """200-slice radial strip integration of geom.fin_poly_xr (matches OpenRocket FinSetCalc)."""
+    poly = geom.fin_poly_xr
+    r_min, r_max = float(poly[:, 1].min()), float(poly[:, 1].max())
+    n_sl = 200
+    r_edges = np.linspace(r_min, r_max, n_sl + 1)
+    r_mids = 0.5 * (r_edges[:-1] + r_edges[1:])
+    dr = (r_max - r_min) / n_sl
+
+    p0 = poly
+    p1 = np.roll(poly, -1, axis=0)
+
+    area, int_c2, int_xcp_c, int_r_c = 0.0, 0.0, 0.0, 0.0
+    active_r, active_xmid, active_c = [], [], []
+
+    for rv in r_mids:
+        cross = ((p0[:, 1] <= rv) & (p1[:, 1] > rv)) | ((p1[:, 1] <= rv) & (p0[:, 1] > rv))
+        if not np.any(cross):
+            continue
+        t = (rv - p0[cross, 1]) / (p1[cross, 1] - p0[cross, 1])
+        xs = np.sort(p0[cross, 0] + t * (p1[cross, 0] - p0[cross, 0]))
+        if len(xs) < 2:
+            continue
+
+        c_tot, x_le_w = 0.0, 0.0
+        for j in range(0, len(xs) - 1, 2):
+            seg_c = float(xs[j + 1] - xs[j])
+            if seg_c <= 0.0:
+                continue
+            c_tot += seg_c
+            x_le_w += (float(xs[j]) + 0.25 * seg_c) * seg_c
+            int_c2 += (seg_c ** 2) * dr
+
+        if c_tot > 0.0:
+            area += c_tot * dr
+            int_xcp_c += x_le_w * dr
+            int_r_c += rv * c_tot * dr
+            active_r.append(rv)
+            active_xmid.append(0.5 * (float(xs[0]) + float(xs[-1])))
+            active_c.append(c_tot)
+
+    area = max(1e-7, area)
+    mac = int_c2 / area
+    X_fins = int_xcp_c / area
+    y_mac = int_r_c / area
+
+    x_root_0, x_root_1 = float(geom.fin_outer_pts[0, 0]), float(geom.fin_outer_pts[-1, 0])
+    x_root_s = np.linspace(min(x_root_0, x_root_1), max(x_root_0, x_root_1), 25)
+    r_root_avg = float(np.mean([geom.r_at_x(xr) for xr in x_root_s]))
+    s_eff = max(0.005, r_max - r_root_avg)
+
+    if len(active_r) >= 4:
+        ar, axm, w = np.asarray(active_r), np.asarray(active_xmid), np.asarray(active_c)
+        r_bar = float(np.sum(w * ar) / np.sum(w))
+        x_bar = float(np.sum(w * axm) / np.sum(w))
+        denom = float(np.sum(w * (ar - r_bar) ** 2))
+        slope = float(np.sum(w * (ar - r_bar) * (axm - x_bar)) / denom) if denom > 1e-12 else 0.0
+        cos_gamma_c = 1.0 / math.hypot(1.0, slope)
+    else:
+        cos_gamma_c = math.cos(math.radians(geom.sweep_deg))
+
+    return {
+        "area_1fin": area, "mac": mac, "X_fins": X_fins, "y_mac": y_mac,
+        "r_root_avg": r_root_avg, "s_eff": s_eff, "cos_gamma_c": max(0.15, cos_gamma_c),
     }
 
 
 def compute_aero_breakdown(
     geom: ExtractedGeometry, x_cg: float, V_mps: float, cfg: Dict,
 ) -> Dict:
-    R, D, S_ref = geom.R, geom.D, geom.S_ref
-    N, c_r, c_t, s_over = geom.n_fins, geom.c_r, geom.c_t, geom.s
-    x_f = geom.x_le_root
-    r_tip = R + s_over
+    D, S_ref, N = geom.D, geom.S_ref, geom.n_fins
 
     CN_alpha_nose = 2.0
     X_nose = geom.X_nose_cp
@@ -114,25 +158,15 @@ def compute_aero_breakdown(
     else:
         CN_alpha_bt, X_bt = 0.0, geom.L
 
-    r_le = geom.r_at_x(x_f)
-    r_te = geom.r_at_x(x_f + c_r)
-    r_root_avg = 0.5 * (r_le + r_te)
-    s_exp = max(0.005, r_tip - r_root_avg)
-    x_m = s_over * math.tan(math.radians(geom.sweep_deg))
-    l_f = math.hypot(s_exp, x_m + 0.5 * (c_t - c_r))
+    fi = _integrate_exact_fin_polygon(geom)
+    S_fin_one, s_exp, r_root_avg = fi["area_1fin"], fi["s_eff"], fi["r_root_avg"]
+    X_fins, y_mac = fi["X_fins"], fi["y_mac"]
 
     K_FB = 1.0 + r_root_avg / (s_exp + r_root_avg)
     eta_N = FIN_INTERFERENCE_ETA.get(N, 0.80)
-    CN_alpha_1fin_ref = eta_N * K_FB * (8.0 * (s_exp / D) ** 2) / (1.0 + math.sqrt(1.0 + (2.0 * l_f / (c_r + c_t)) ** 2))
+    ar_term = (s_exp ** 2) / max(1e-7, S_fin_one * fi["cos_gamma_c"])
+    CN_alpha_1fin_ref = eta_N * K_FB * (8.0 * (s_exp / D) ** 2) / (1.0 + math.sqrt(1.0 + ar_term ** 2))
     CN_alpha_fins = 0.5 * N * CN_alpha_1fin_ref
-
-    X_fins = (
-        x_f
-        + (x_m / 3.0) * (c_r + 2.0 * c_t) / (c_r + c_t)
-        + (1.0 / 6.0) * (c_r + c_t - (c_r * c_t) / (c_r + c_t))
-    )
-    y_mac = r_root_avg + s_exp * (c_r + 2.0 * c_t) / (3.0 * (c_r + c_t))
-    S_fin_one = 0.5 * (c_r + c_t) * s_exp
 
     CN_alpha_tot = CN_alpha_nose + CN_alpha_bt + CN_alpha_fins
     X_CP_0 = (CN_alpha_nose * X_nose + CN_alpha_bt * X_bt + CN_alpha_fins * X_fins) / CN_alpha_tot
@@ -172,7 +206,9 @@ def compute_aero_breakdown(
         xcp_alpha[i] = xcp_i
         sm_alpha[i] = (xcp_i - x_cg) / D
 
-    base_rot = math.radians(30.0) if N == 6 else (math.radians(45.0) if N == 4 else 0.0)
+    base_rot = geom.fin_rotation_rad
+    if abs(base_rot) < 1e-4:
+        base_rot = math.radians(30.0) if N == 6 else (math.radians(45.0) if N == 4 else 0.0)
     fin_angles = [k * (2.0 * math.pi / N) + base_rot for k in range(N)]
     fin_r_ac = np.array([[x_cg - X_fins, y_mac * math.cos(g), y_mac * math.sin(g)] for g in fin_angles], dtype=float)
     fin_e_n = np.array([[0.0, -math.sin(g), math.cos(g)] for g in fin_angles], dtype=float)
@@ -198,7 +234,7 @@ def compute_aero_breakdown(
         "CN_alpha_bt": CN_alpha_bt, "X_bt": X_bt,
         "CN_alpha_fins": CN_alpha_fins, "CN_alpha_1fin": CN_alpha_1fin_ref,
         "X_fins": X_fins, "K_FB": K_FB, "eta_N": eta_N, "s_exp": s_exp,
-        "y_mac": y_mac, "S_fin_one": S_fin_one,
+        "y_mac": y_mac, "S_fin_one": S_fin_one, "mac": fi["mac"],
         "CN_alpha_tot": CN_alpha_tot, "X_CP": X_CP_0,
         "SM_aero_cal": SM_aero_0, "SM_aero_fwd_cg": SM_aero_fwd_cg, "SM_aero_aft_cg": SM_aero_aft_cg,
         "C_m_alpha": -CN_alpha_tot * SM_aero_0, "C_mq": C_mq, "C_lp": C_lp,

@@ -39,6 +39,8 @@ def main():
     parser.add_argument("--s-fin", type=float, default=None, help="Fin semispan (m, max 0.040)")
     parser.add_argument("--x-le", type=float, default=None, help="Fin root LE from nose (m)")
     parser.add_argument("--sweep", type=float, default=None, help="Fin LE sweep angle (deg)")
+    parser.add_argument("--v-tunnel", type=float, default=None, help="Wind-tunnel speed in km/h (default 70.0)")
+    parser.add_argument("--turn-radius", type=float, default=None, help="Turn & loop radius in meters (default 40.0)")
     parser.add_argument("--turn-exit", type=float, default=None, help="Turn roll-out duration (s)")
     parser.add_argument("--cli-sim", type=str, default=None, help="Skip studio & run comma-separated sims: loop,exit,flight,tunnel")
     parser.add_argument("--cli-plots", type=str, default="", help="With --cli-sim, open comma-separated plots: static,modes,time,3d")
@@ -54,6 +56,10 @@ def main():
     if args.s_fin is not None: cfg["override_s"] = args.s_fin
     if args.x_le is not None: cfg["override_x_le_root"] = args.x_le
     if args.sweep is not None: cfg["override_sweep_deg"] = args.sweep
+    if args.v_tunnel is not None: cfg["V_tunnel_kmph"] = args.v_tunnel
+    if args.turn_radius is not None:
+        cfg["turn_radius_m"] = args.turn_radius
+        cfg["loop_turn_radius_m"] = args.turn_radius
     if args.turn_exit is not None: cfg["turn_exit_s"] = args.turn_exit
     if args.export_csv is not None: cfg["export_prefix"] = args.export_csv
 

@@ -1,4 +1,4 @@
-"""CSV exporter for the complete updated outer shape (body + fins + lugs) and simulation states."""
+"""CSV exporter for the exact outer shape (body + exact fin polygon + lugs) and simulation states."""
 
 import csv
 import math
@@ -9,62 +9,39 @@ from geometry import ExtractedGeometry
 
 
 def export_outer_shape_csv(geom: ExtractedGeometry, cfg: Dict, filepath: str) -> str:
-    """
-    Export the full outer shape of the updated sensor to a clean CSV file:
-      - body_profile   : outer radius r(x) from nose tip (0 mm) to tail (L)
-      - fin_2d_outline : the 4 corner vertices of the updated fin planform (x_mm, r_mm)
-      - fin_3d_panel   : exact 3D coordinates (x_mm, y_mm, z_mm) for all N clocked fins
-      - bridle_rig     : exact 3D lug & apex coordinates + cable cut lengths
-      - reference_pts  : CG and small-alpha aerodynamic CP
-    """
+    """Export body profile, exact 2D/3D fin polygons, bridle lug coords + cuts, and CG/CP to CSV."""
     rig = build_bridle_rig(geom, cfg)
     aero = compute_aero_breakdown(geom, cfg["x_cg"], cfg["V_flight_kmph"] / 3.6, cfg)
-
     x_cg = cfg["x_cg"]
-    dx_sw = geom.s * math.tan(math.radians(geom.sweep_deg))
-    x0 = geom.x_le_root
-    x1 = geom.x_le_root + geom.c_r
-    x2 = geom.x_le_root + dx_sw + geom.c_t
-    x3 = geom.x_le_root + dx_sw
-    r0 = geom.r_at_x(x0)
-    r1 = geom.r_at_x(x1)
-    r_tip = geom.R + geom.s
 
-    fin_2d = [
-        ("Root_LE", x0, r0),
-        ("Root_TE", x1, r1),
-        ("Tip_TE", x2, r_tip),
-        ("Tip_LE", x3, r_tip),
-        ("Root_LE_close", x0, r0),
-    ]
+    base_rot = geom.fin_rotation_rad
+    if abs(base_rot) < 1e-4:
+        base_rot = math.radians(30.0) if geom.n_fins == 6 else (math.radians(45.0) if geom.n_fins == 4 else 0.0)
 
-    base_rot = math.radians(30.0) if geom.n_fins == 6 else (math.radians(45.0) if geom.n_fins == 4 else 0.0)
+    poly = geom.fin_poly_xr
 
     with open(filepath, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["section", "item_id", "x_from_nose_mm", "r_radial_mm", "y_mm", "z_mm", "notes"])
 
-        # 1) Full axisymmetric outer body profile (nose -> cylinder -> boat-tail)
         for i, (xv, rv) in enumerate(zip(geom.xs_prof, geom.rs_prof)):
             w.writerow(["body_profile", f"pt_{i:02d}", f"{xv*1000:.4f}", f"{rv*1000:.4f}", f"{rv*1000:.4f}", "0.0000", "outer_skin_radius"])
 
-        # 2) Updated 2D fin outline (ready to import as a CAD sketch / OpenRocket freeform tab)
-        for lbl, xf, rf in fin_2d:
-            w.writerow(["fin_2d_outline", lbl, f"{xf*1000:.4f}", f"{rf*1000:.4f}", f"{rf*1000:.4f}", "0.0000", f"n_fins={geom.n_fins}_s={geom.s*1000:.2f}mm"])
+        for i, (xf, rf) in enumerate(poly):
+            w.writerow(["fin_2d_outline", f"v_{i:02d}", f"{xf*1000:.4f}", f"{rf*1000:.4f}", f"{rf*1000:.4f}", "0.0000", f"type={geom.fin_type}_n={geom.n_fins}"])
+        w.writerow(["fin_2d_outline", "v_close", f"{poly[0,0]*1000:.4f}", f"{poly[0,1]*1000:.4f}", f"{poly[0,1]*1000:.4f}", "0.0000", "closes_polygon"])
 
-        # 3) Full 3D vertices of every fin around the body
         for k in range(geom.n_fins):
             ang = k * (2.0 * math.pi / geom.n_fins) + base_rot
             ca, sa = math.cos(ang), math.sin(ang)
-            for lbl, xf, rf in fin_2d[:4]:
+            for i, (xf, rf) in enumerate(poly):
                 w.writerow([
-                    "fin_3d_panel", f"fin{k+1}_{lbl}",
+                    "fin_3d_panel", f"fin{k+1}_v{i:02d}",
                     f"{xf*1000:.4f}", f"{rf*1000:.4f}",
                     f"{rf*ca*1000:.4f}", f"{rf*sa*1000:.4f}",
                     f"azimuth_deg={math.degrees(ang):.1f}",
                 ])
 
-        # 4) Bridle lugs & apex in sensor coordinates (nose=0, +y starboard, +z down)
         for (name, rb), leg_len in zip(rig["lugs"], rig["leg_lengths"]):
             x_abs = x_cg - rb[0]
             y_abs, z_abs = rb[1], rb[2]
@@ -82,7 +59,6 @@ def export_outer_shape_csv(geom: ExtractedGeometry, cfg: Dict, filepath: str) ->
             f"L_main_mm={rig['L_main']*1000:.2f}",
         ])
 
-        # 5) Reference mass/aero points
         w.writerow(["reference_pts", "CG", f"{x_cg*1000:.4f}", "0.0000", "0.0000", "0.0000", f"mass_kg={cfg['mass_kg']:.3f}"])
         w.writerow(["reference_pts", "Aero_CP_0deg", f"{aero['X_CP']*1000:.4f}", "0.0000", "0.0000", "0.0000", f"SM_aero_cal={aero['SM_aero_cal']:.3f}"])
 
@@ -90,7 +66,6 @@ def export_outer_shape_csv(geom: ExtractedGeometry, cfg: Dict, filepath: str) ->
 
 
 def export_simulation_csvs(res_pack: Optional[Dict], prefix: str) -> List[str]:
-    """Export time-history CSVs for every simulated scenario in res_pack."""
     saved: List[str] = []
     if not res_pack or "scenarios" not in res_pack:
         return saved

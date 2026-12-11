@@ -64,10 +64,10 @@ class RacetrackLoopSchedule:
     """
     Exact stadium / racetrack flight path:
       1) 300 m straight  (V_straight -> smooth decel to V_turn before turn)
-      2) 20 m radius semicircle turn (diameter 40 m, exact 180 deg turn)
+      2) 40 m radius semicircle turn (diameter 80 m, exact 180 deg turn)
       3) 300 m straight  (accel to V_straight -> cruise -> smooth decel to V_turn)
-      4) 20 m radius semicircle turn (diameter 40 m, exact 180 deg turn)
-      5) Short post-turn straight coast so you can watch the final exit swing
+      4) 40 m radius semicircle turn (diameter 80 m, exact 180 deg turn)
+      5) Short post-turn straight coast to inspect final exit swing
     """
     def __init__(self, cfg: Dict):
         self.L_s = cfg["loop_straight_len_m"]
@@ -79,11 +79,9 @@ class RacetrackLoopSchedule:
         self.t_post = cfg["loop_post_straight_s"]
 
         self.omega_max = self.V_t / self.R
-        # Integrated heading over (ramp_up + hold + ramp_down) = omega_max * (t_hold + t_r) = pi
         self.t_hold = max(0.05, (math.pi / self.omega_max) - self.t_r)
         self.T_turn = self.t_hold + 2.0 * self.t_r
 
-        # Exact straight leg durations so distance traveled on each straight equals L_s (300 m)
         self.T_str1 = (self.L_s / self.V_s) + ((self.V_s - self.V_t) / (2.0 * self.V_s)) * self.t_spd
         self.T_str2 = (self.L_s / self.V_s) + ((self.V_s - self.V_t) / self.V_s) * self.t_spd
 
@@ -94,7 +92,6 @@ class RacetrackLoopSchedule:
         self.t_total = self.t4 + self.t_post
 
     def eval(self, t: float) -> Tuple[float, float, float, float, str]:
-        """Return (v_ac, v_dot_ac, omega_z, omega_dot_z, phase_name)."""
         if t < self.t1:
             v, dv = _cosine_blend(t, self.t1 - self.t_spd, self.t1, self.V_s, self.V_t)
             return v, dv, 0.0, 0.0, "Straight_1"
@@ -280,8 +277,6 @@ class TetheredSensorModel:
 
         F_grav_i = self.m * self.g_vec
 
-        # Exact anchor acceleration in path frame: a_anchor = [-v_dot_ac, -v_ac * omega_z, 0]
-        # Zero singularity when omega_z crosses 0, and exact during turn entry, hold, and exit
         if omega_z != 0.0 or omega_dot_z != 0.0 or v_dot_ac != 0.0:
             a_anchor = np.array([-v_dot_ac, -v_ac * omega_z, 0.0])
             a_rel_nonin = (
@@ -425,7 +420,7 @@ def solve_straight_trim(model: TetheredSensorModel) -> np.ndarray:
 def solve_in_turn_trim(model: TetheredSensorModel) -> np.ndarray:
     model._last_r_J_b = model.r_J_nom_b.copy()
     W = model.m * model.cfg["g"]
-    R_t = model.turn_radius_m or 20.0
+    R_t = model.turn_radius_m or 40.0
     a_c = (model.V_mps ** 2) / R_t
     bank = math.atan2(a_c, model.cfg["g"])
     drag_tot = model.aero["D_sensor"] + model.aero["D_cable_half"]
@@ -587,8 +582,6 @@ def run_nonlinear_transient(
     r_J_arr, v_air_rel_arr = np.zeros((3, N)), np.zeros((3, N))
     phases: List[str] = []
     v_ac_arr, omega_z_dps_arr = np.zeros(N), np.zeros(N)
-
-    # Reconstruct 2D ground track of the aircraft & sensor
     ac_x, ac_y, ac_psi = np.zeros(N), np.zeros(N), np.zeros(N)
     sens_wx, sens_wy = np.zeros(N), np.zeros(N)
 
@@ -612,14 +605,12 @@ def run_nonlinear_transient(
 
         if i > 0:
             dt_i = sol.t[i] - sol.t[i - 1]
-            # Aircraft turns left (+heading in standard 2D X-Y plot when omega_z > 0)
             ac_psi[i] = ac_psi[i - 1] + 0.5 * (math.radians(omega_z_dps_arr[i - 1]) + info["omega_z"]) * dt_i
             psi_m = 0.5 * (ac_psi[i - 1] + ac_psi[i])
             v_m = 0.5 * (v_ac_arr[i - 1] + info["v_ac"])
             ac_x[i] = ac_x[i - 1] + v_m * math.cos(psi_m) * dt_i
             ac_y[i] = ac_y[i - 1] + v_m * math.sin(psi_m) * dt_i
 
-        # Map path-frame (+X aft, +Y outboard/right) onto 2D world ground track
         ch, sh = math.cos(ac_psi[i]), math.sin(ac_psi[i])
         sens_wx[i] = ac_x[i] - pos_i[0] * ch + pos_i[1] * sh
         sens_wy[i] = ac_y[i] - pos_i[0] * sh - pos_i[1] * ch
@@ -700,7 +691,7 @@ def run_selected_scenarios(
             static = compute_exact_tethered_static_stability(model, y_trim)
             modes = compute_modal_analysis(model, y_trim, t_eval=0.0) if compute_modes else []
             trans = run_nonlinear_transient(model, y_trim, cfg, cfg["t_exit_end"], False) if run_transients else None
-            label = f"Turn->Straight ({cfg['turn_radius_m']:.0f}m @ {V_mps:.0f}m/s)"
+            label = f"Turn->Straight ({cfg['turn_radius_m']:.0f}mR @ {V_mps:.0f}m/s)"
         elif sc == "loop":
             sched = RacetrackLoopSchedule(cfg)
             V_mps = cfg["loop_straight_speed_mps"]
@@ -712,7 +703,7 @@ def run_selected_scenarios(
             static = compute_exact_tethered_static_stability(model, y_trim)
             modes = compute_modal_analysis(model, y_trim, t_eval=0.0) if compute_modes else []
             trans = run_nonlinear_transient(model, y_trim, cfg, sched.t_total, False, n_pts=680) if run_transients else None
-            label = f"Full Loop (300m + {cfg['loop_turn_radius_m']:.0f}mR x2)"
+            label = f"Full Loop ({cfg['loop_straight_len_m']:.0f}m + {cfg['loop_turn_radius_m']:.0f}mR x2)"
         else:
             continue
 

@@ -1,6 +1,5 @@
 """On-demand visual plots: opens only the specific windows requested by the user."""
 
-import math
 from typing import Dict
 
 import numpy as np
@@ -16,7 +15,7 @@ from dynamics import quat_to_dcm
 def print_console_report(res_pack: Dict, cfg: Dict):
     geom, rig = res_pack["geom"], res_pack["rig"]
     print("\n" + "=" * 96)
-    print(f"REPORT | {MODE_LABELS[rig['mode']]} | {geom.n_fins} Fins (c_r={geom.c_r*1000:.1f}, c_t={geom.c_t*1000:.1f}, s={geom.s*1000:.1f} mm)")
+    print(f"REPORT | {MODE_LABELS[rig['mode']]} | {geom.n_fins} Fins ({geom.fin_type}, c_r={geom.c_r*1000:.1f}, c_t={geom.c_t*1000:.1f}, s={geom.s*1000:.1f} mm)")
     print("=" * 96)
 
     for sc_key, sc in res_pack["scenarios"].items():
@@ -124,15 +123,16 @@ def show_dynamic_modes_window(res_pack: Dict):
 
 
 def show_loop_track_window(res_pack: Dict, cfg: Dict):
-    """Top-down view of the 300 m straight + 40 m diameter semicircle racetrack loop."""
     if "loop" not in res_pack["scenarios"] or res_pack["scenarios"]["loop"]["trans"] is None:
         return
     tr = res_pack["scenarios"]["loop"]["trans"]
+    R_l = cfg["loop_turn_radius_m"]
+    L_l = cfg["loop_straight_len_m"]
 
-    fig = plt.figure("Full Racetrack Loop Ground Track (300 m x 40 m)", figsize=(11.5, 4.4))
+    fig = plt.figure(f"Full Racetrack Loop Ground Track ({L_l:.0f} m x {2*R_l:.0f} m)", figsize=(11.5, 4.4))
     fig.clf()
     ax = fig.add_subplot(111)
-    ax.plot(tr["ac_x"], tr["ac_y"], color="black", lw=1.6, ls="--", label="Aircraft Path (300m Str + 20mR Semicircles)")
+    ax.plot(tr["ac_x"], tr["ac_y"], color="black", lw=1.6, ls="--", label=f"Aircraft Path ({L_l:.0f}m Str + {R_l:.0f}mR Semicircles)")
     sc_pts = ax.scatter(tr["sens_wx"], tr["sens_wy"], c=np.abs(tr["swing_deg"]), cmap="plasma", s=14, label="Towed Sensor Path")
     cbar = fig.colorbar(sc_pts, ax=ax, pad=0.02)
     cbar.set_label("|Swing Angle| (deg)")
@@ -140,7 +140,7 @@ def show_loop_track_window(res_pack: Dict, cfg: Dict):
     ax.set_xlabel("Ground Track X (m)")
     ax.set_ylabel("Ground Track Y (m)")
     ax.set_title(
-        f"Full Mission Loop: 300 m Straight ({cfg['loop_straight_speed_mps']:.0f} m/s) + 20 m Radius Semicircle ({cfg['loop_turn_speed_mps']:.0f} m/s) x2",
+        f"Full Mission Loop: {L_l:.0f} m Straight ({cfg['loop_straight_speed_mps']:.0f} m/s) + {R_l:.0f} m Radius Semicircle ({cfg['loop_turn_speed_mps']:.0f} m/s) x2",
         fontweight="bold",
     )
     ax.grid(True, alpha=0.3)
@@ -177,10 +177,11 @@ def show_time_histories_window(res_pack: Dict, cfg: Dict):
         if sc_key == "exit":
             ax[0, 0].axvspan(0.0, cfg["turn_exit_s"], color="orange", alpha=0.14)
         elif sc_key == "loop" and "turn_windows" in tr:
+            turn_lbl = f"{cfg['loop_turn_radius_m']:.0f}mR Turn"
             for ti, (ta, tb) in enumerate(tr["turn_windows"]):
                 for r_i in range(3):
                     for c_i in range(2):
-                        ax[r_i, c_i].axvspan(ta, tb, color="orange", alpha=0.13, label=("20mR Turn" if (r_i == 0 and c_i == 0 and ti == 0) else None))
+                        ax[r_i, c_i].axvspan(ta, tb, color="orange", alpha=0.13, label=(turn_lbl if (r_i == 0 and c_i == 0 and ti == 0) else None))
 
     if first_tr is not None:
         sc_name, tr0 = first_tr

@@ -1,4 +1,4 @@
-"""Default physical parameters for babydragon.ork, 2.98 mm towline, and full racetrack loop."""
+"""Default physical parameters for babydragon.ork, 2.98 mm towline, 70 km/h tunnel & 40 mR loop."""
 
 MODE_LABELS = {
     "4point": "4-Pt (2 Top + 2 Side)",
@@ -20,6 +20,7 @@ DEFAULT_CONFIG = {
     "delta_cg": 0.008,                # +/- 8 mm CG uncertainty margin (m)
 
     # --- Unrestricted Bridle & Towline Attachment Positions (meters from nose tip) ---
+    # Every point can be placed freely anywhere in [0, L] (ahead OR behind CG).
     "tow_mode": "4point",             # "4point", "bridle", "side", "single"
     "x_apex_m": None,                 # Bridle apex (or 1-Pt lug) x from nose (m)
     "x_top_fwd_m": None,              # Top-1 lug x from nose (m)
@@ -45,23 +46,23 @@ DEFAULT_CONFIG = {
     "c_bridle_leg": 25.0,             # Short bridle leg axial damping (N*s/m)
 
     # --- Straight-Line Operating Regimes ---
-    "V_tunnel_kmph": 20.0,            # Wind-tunnel test speed (11-20 km/h)
+    "V_tunnel_kmph": 70.0,            # Wind-tunnel test speed (70 km/h = 19.44 m/s)
     "V_flight_kmph": 90.0,            # Straight cruise airspeed (90 km/h = 25.0 m/s)
     "rho_air": 1.225,                 # Air density (kg/m^3)
     "g": 9.80665,                     # Gravity (m/s^2)
 
     # --- Turn-to-Straight Roll-Out Transition ---
-    "turn_radius_m": 20.0,            # Initial steady turn radius (m)
+    "turn_radius_m": 40.0,            # Initial steady turn radius (40 m)
     "turn_speed_mps": 22.0,           # Tangential speed in turn (m/s)
     "exit_speed_mps": 22.0,           # Straight speed after roll-out (m/s)
     "turn_exit_s": 1.5,               # Roll-out duration from steady turn to straight (s)
     "t_exit_end": 12.0,               # Turn-to-straight simulation duration (s)
 
-    # --- Full Racetrack Loop Mission (300 m -> 20 m R Semicircle -> 300 m -> 20 m R Semicircle) ---
+    # --- Full Racetrack Loop Mission (300 m -> 40 m R Semicircle -> 300 m -> 40 m R Semicircle) ---
     "loop_straight_len_m": 300.0,     # Straight leg length (m)
-    "loop_turn_radius_m": 20.0,       # Semicircle turn radius (20 m radius = 40 m diameter)
+    "loop_turn_radius_m": 40.0,       # Semicircle turn radius (40 m radius = 80 m diameter)
     "loop_straight_speed_mps": 25.0,  # Straight leg cruise speed (90 km/h = 25.0 m/s)
-    "loop_turn_speed_mps": 22.0,      # Speed through the 20 m radius semicircle turn (m/s)
+    "loop_turn_speed_mps": 22.0,      # Speed through the 40 m radius semicircle turn (m/s)
     "loop_turn_ramp_s": 0.75,         # Smooth roll-in / roll-out ramp duration (s)
     "loop_speed_ramp_s": 1.5,         # Smooth decel/accel transition before/after turns (s)
     "loop_post_straight_s": 4.0,      # Extra straight coast after Turn 2 to watch swing decay (s)
