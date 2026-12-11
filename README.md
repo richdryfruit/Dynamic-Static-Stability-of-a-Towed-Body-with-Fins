@@ -1,4 +1,4 @@
-# Tethered Sensor Simulator — Plain-English README
+# Tethered Sensor Simulator
 
 This tool simulates a heavy finned sensor hanging from an aircraft on a 9 ft (2.7432 m) towline. You can drag the fin corners on a millimeter grid, slide or drag any towline attachment point anywhere along the body (ahead of or behind the CG), test how the sensor behaves in a wind tunnel, straight flight, a sharp turn roll-out, or a full racetrack lap, and export both the final outer shape and simulation data to CSV files.
 
